@@ -1,4 +1,5 @@
-//! A control socket for driving the running editor from outside (desktop only): the command line
+//! The editor's commands, as the assistant in the bottom drawer runs them (see [`crate::agent`]), and
+//! a control socket for driving the running editor from outside (desktop only): the command line
 //! (`biocartoon app ...`) and the MCP server (`biocartoon mcp`) talk to the app
 //! through it, so an assistant can place assets, move them and look at the slide.
 //!
@@ -13,20 +14,33 @@ use crate::app::{Action, AlignKind, ArrangeKind, BioCartoon, Screen};
 use crate::catalog::AssetRow;
 use crate::doc::{CodeLang, CodeTheme, ImageSource, Item, ItemKind, LineKind, LineStyle, ShapeKind, TextAlign, TextFlag, TextFont, TextVAlign, Unit, DPI, MAX_COORD, MAX_FONT_SIZE, MIN_PAGE};
 use egui::{Pos2, Rect, Vec2};
+#[cfg(not(target_arch = "wasm32"))]
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Map, Value};
+#[cfg(not(target_arch = "wasm32"))]
+use serde_json::Map;
+use serde_json::{json, Value};
+#[cfg(not(target_arch = "wasm32"))]
 use std::collections::hash_map::RandomState;
+#[cfg(not(target_arch = "wasm32"))]
 use std::hash::{BuildHasher, Hasher};
+#[cfg(not(target_arch = "wasm32"))]
 use std::io::{BufRead, BufReader, Read, Write};
+#[cfg(not(target_arch = "wasm32"))]
 use std::net::{TcpListener, TcpStream};
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::mpsc::{channel, Receiver, Sender};
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::Duration;
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Longest a command may wait for the UI thread (the app may be minimised or busy exporting).
 const UI_TIMEOUT: Duration = Duration::from_secs(60);
+#[cfg(not(target_arch = "wasm32"))]
 const MAX_LINE: u64 = 16 << 20;
 
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Serialize, Deserialize)]
 struct Info {
     port: u16,
@@ -38,30 +52,36 @@ struct Info {
 /// connection thread (rendering).
 pub enum Outcome {
     Now(Result<Value, String>),
+    #[cfg(not(target_arch = "wasm32"))]
     Later(Box<dyn FnOnce() -> Result<Value, String> + Send>),
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 struct Pending {
     cmd: String,
     args: Value,
     reply: Sender<Outcome>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub struct ControlServer {
     rx: Receiver<Pending>,
     info_path: PathBuf,
     pub port: u16,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn info_path(app_dir: &Path) -> PathBuf {
     app_dir.join("control.json")
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn random_token() -> String {
     let s = RandomState::new();
     (0..4).map(|i| { let mut h = s.build_hasher(); h.write_u64(i); format!("{:016x}", h.finish()) }).collect()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl ControlServer {
     pub fn start(app_dir: &Path, ctx: egui::Context) -> Result<Self, String> {
         let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| format!("control socket: {e}"))?;
@@ -96,6 +116,7 @@ impl ControlServer {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Drop for ControlServer {
     fn drop(&mut self) {
         // Only ours: a newer instance may have written its own file since.
@@ -109,6 +130,7 @@ impl Drop for ControlServer {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn serve_conn(stream: TcpStream, token: &str, tx: &Sender<Pending>, ctx: &egui::Context) {
     let mut out = match stream.try_clone() {
         Ok(s) => s,
@@ -156,11 +178,13 @@ fn serve_conn(stream: TcpStream, token: &str, tx: &Sender<Pending>, ctx: &egui::
 // ---------- client ----------
 
 /// A connection to the running editor.
+#[cfg(not(target_arch = "wasm32"))]
 pub struct Client {
     stream: BufReader<TcpStream>,
     token: String,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Client {
     /// Connect to the editor whose `control.json` is in `app_dir`.
     pub fn connect(app_dir: &Path) -> Result<Self, String> {
@@ -192,6 +216,7 @@ impl Client {
 }
 
 /// One-shot: connect, run `cmd`, disconnect.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn send(app_dir: &Path, cmd: &str, args: Value) -> Result<Value, String> {
     Client::connect(app_dir)?.call(cmd, args)
 }
@@ -217,7 +242,7 @@ fn ids(args: &Value) -> Vec<u64> {
     }
     v
 }
-fn color(args: &Value, k: &str) -> Option<[u8; 4]> {
+pub(crate) fn color(args: &Value, k: &str) -> Option<[u8; 4]> {
     let a = args.get(k)?.as_array()?;
     let c = |i: usize, d: u8| a.get(i).and_then(Value::as_u64).map(|v| v.min(255) as u8).unwrap_or(d);
     Some([c(0, 0), c(1, 0), c(2, 0), c(3, 255)])
@@ -254,7 +279,7 @@ const ITEM_ARGS: &[&str] = &[
 ];
 
 /// The arguments `cmd` takes; `None` for an unknown command (which fails on its own).
-fn known_args(cmd: &str) -> Option<Vec<&'static str>> {
+pub(crate) fn known_args(cmd: &str) -> Option<Vec<&'static str>> {
     let (own, item): (&[&str], bool) = match cmd {
         "state" | "slides" | "add_slide" | "new_document" | "undo" | "redo" | "save" => (&[], false),
         "get_item" => (&["id"], false),
@@ -277,7 +302,7 @@ fn known_args(cmd: &str) -> Option<Vec<&'static str>> {
 
 /// Refuse arguments `cmd` doesn't take, so a typo or a guessed option fails instead of being
 /// ignored, and numbers past f32's range, which would turn into infinities in the document.
-fn check_args(cmd: &str, args: &Value) -> Result<(), String> {
+pub(crate) fn check_args(cmd: &str, args: &Value) -> Result<(), String> {
     let obj = args.as_object().ok_or("arguments must be a JSON object")?;
     if let Some(known) = known_args(cmd) {
         if let Some(k) = obj.keys().find(|k| !known.contains(&k.as_str())) {
@@ -512,6 +537,7 @@ fn patch_item(it: &mut Item, args: &Value) -> Result<(), String> {
 
 impl BioCartoon {
     /// Run the commands that arrived since the last frame (called once per frame).
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn poll_control(&mut self, ctx: &egui::Context) {
         let pending: Vec<Pending> = match &self.control {
             Some(c) => c.rx.try_iter().collect(),
@@ -555,7 +581,7 @@ impl BioCartoon {
         }
     }
 
-    fn require_item(&self, id: u64) -> Result<&Item, String> {
+    pub(crate) fn require_item(&self, id: u64) -> Result<&Item, String> {
         self.item(id).ok_or_else(|| format!("no item {id} on this slide"))
     }
 
@@ -566,6 +592,51 @@ impl BioCartoon {
             self.require_item(*id)?;
         }
         Ok(ids)
+    }
+
+    /// Run `cmd` for the assistant in the drawer.
+    pub(crate) fn run_command(&mut self, cmd: &str, args: &Value, ctx: &egui::Context) -> Result<Value, String> {
+        match self.control_exec(cmd, args, ctx) {
+            Outcome::Now(r) => r,
+            #[cfg(not(target_arch = "wasm32"))]
+            Outcome::Later(_) => Err(format!("{cmd} is not available here")),
+        }
+    }
+
+    /// Insert a catalog asset with the geometry and appearance in `args`, and return its item. The
+    /// picture keeps its proportions: a width or height alone sets the other, and both are a box
+    /// it is fit into.
+    pub(crate) fn place_asset(&mut self, row: &AssetRow, args: &Value) -> Result<Value, String> {
+        check_args("insert_asset", args)?;
+        self.ensure_editor();
+        // An icon picked earlier to be replaced in the Edit tab is not this one's business.
+        self.replace_target = None;
+        self.insert_asset(row);
+        self.place_inserted(args)
+    }
+
+    /// Give the picture just inserted (it is the selection) the geometry and appearance in `args`,
+    /// fit as [`place_asset`](Self::place_asset) says, and return its item.
+    pub(crate) fn place_inserted(&mut self, args: &Value) -> Result<Value, String> {
+        let id = *self.selection.first().ok_or("insert failed")?;
+        let mut args = args.clone();
+        let size = self.require_item(id)?.rect().size();
+        let scale = match (f(&args, "width"), f(&args, "height")) {
+            (Some(w), Some(h)) => Some((w / size.x).min(h / size.y)),
+            (Some(w), None) => Some(w / size.x),
+            (None, Some(h)) => Some(h / size.y),
+            (None, None) => None,
+        };
+        if let Some(k) = scale {
+            let size = (size * k).max(Vec2::splat(1.0));
+            args["width"] = json!(size.x);
+            args["height"] = json!(size.y);
+            // Or it goes back to the default size once its picture has loaded.
+            self.fit_to_side(id, size.max_elem());
+        }
+        self.patch_in_place(id, &args)?;
+        self.doc.sanitize();
+        Ok(item_json(self.require_item(id)?))
     }
 
     fn control_exec(&mut self, cmd: &str, args: &Value, ctx: &egui::Context) -> Outcome {
@@ -665,10 +736,7 @@ impl BioCartoon {
                     self.commit_patch(target, args)?;
                     return now(item_json(self.require_item(target)?));
                 }
-                self.insert_asset(&row);
-                let id = *self.selection.first().ok_or("insert failed")?;
-                self.patch_in_place(id, args)?;
-                now(item_json(self.require_item(id)?))
+                now(self.place_asset(&row, args)?)
             }
             "insert_text" => {
                 let text = s(args, "text").ok_or("text required")?.to_string();
@@ -806,6 +874,7 @@ impl BioCartoon {
                 self.save(false);
                 now(json!({"project": self.project}))
             }
+            #[cfg(not(target_arch = "wasm32"))]
             "render" => {
                 if self.screen != Screen::Editor {
                     return Err("no document is open".into());
@@ -838,6 +907,7 @@ impl BioCartoon {
                     Ok(json!({"png_base64": base64::engine::general_purpose::STANDARD.encode(&png), "width": w, "height": h}))
                 })))
             }
+            #[cfg(not(target_arch = "wasm32"))]
             // A second launch to open a double-clicked file hands it to this window (see main.rs).
             "open_files" => {
                 let paths: Vec<PathBuf> = args.get("paths").and_then(Value::as_array).ok_or("paths required")?.iter().filter_map(Value::as_str).map(PathBuf::from).collect();
@@ -871,7 +941,7 @@ impl BioCartoon {
     }
 
     /// Apply `args` to an existing item as one undoable edit.
-    fn commit_patch(&mut self, id: u64, args: &Value) -> Result<(), String> {
+    pub(crate) fn commit_patch(&mut self, id: u64, args: &Value) -> Result<(), String> {
         let mut edited = self.require_item(id)?.clone();
         patch_item(&mut edited, args)?;
         if edited != *self.require_item(id)? {

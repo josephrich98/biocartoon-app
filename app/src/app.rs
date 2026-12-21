@@ -1,5 +1,6 @@
 //! Application state, top-level layout, commands (undo, clipboard, file IO, AI dispatch).
 
+use crate::agent::Found;
 use crate::ai::{AiClient, AiImage, AiJob, AiOp, AiPrompts, AiResult, BackendKind};
 use crate::assets::{ImageCache, ImgState};
 use crate::catalog::{cached_catalog, AssetRow, CatalogClient, CatalogSync, CategoryInfo, Facets, Filter, IconSort, Req, Resp, SourceInfo, StarUpdate};
@@ -40,6 +41,8 @@ pub struct Settings {
     pub api_key: String,
     /// The vLLM server's URL (only used with `BackendKind::Vllm`).
     pub ai_base_url: String,
+    /// The assistant's provider, models and keys.
+    pub agent: crate::agent::AgentSettings,
     /// The prompt text sent with AI requests, editable in the AI settings.
     pub ai_prompts: AiPrompts,
     /// Every image generated with AI, most recent first (the Generate page's history).
@@ -82,6 +85,10 @@ pub struct Settings {
     pub dark_theme: theme::ColorTheme,
     /// The colour theme shown when Appearance is light.
     pub light_theme: theme::ColorTheme,
+    /// The colours of the Custom dark theme.
+    pub custom_dark: theme::CustomColors,
+    /// The colours of the Custom light theme.
+    pub custom_light: theme::CustomColors,
     pub text_size: theme::TextSize,
     /// The Icons panel on the left is open.
     pub show_icons: bool,
@@ -157,6 +164,7 @@ impl Default for Settings {
             ai_model: BackendKind::Anthropic.models()[0].into(),
             api_key: String::new(),
             ai_base_url: String::new(),
+            agent: Default::default(),
             ai_prompts: AiPrompts::default(),
             generated: Vec::new(),
             auto_library_generated: false,
@@ -178,6 +186,8 @@ impl Default for Settings {
             theme: theme::ThemeMode::System,
             dark_theme: theme::ColorTheme::DEFAULT_DARK,
             light_theme: theme::ColorTheme::DEFAULT_LIGHT,
+            custom_dark: theme::CustomColors::from_theme(theme::ColorTheme::DEFAULT_DARK),
+            custom_light: theme::CustomColors::from_theme(theme::ColorTheme::DEFAULT_LIGHT),
             text_size: theme::TextSize::Medium,
             show_icons: true,
             show_rail: true,
@@ -224,6 +234,7 @@ impl Settings {
             ai_model: s.ai_model,
             api_key: s.api_key,
             ai_base_url: s.ai_base_url,
+            agent: s.agent,
             generated: s.generated,
             submitted: s.submitted,
             uploads: s.uploads,
@@ -234,6 +245,9 @@ impl Settings {
             contributor_email: s.contributor_email,
             client_id: s.client_id,
             custom_words: s.custom_words,
+            // The colours picked for the Custom themes stay, though the themes chosen go back to the defaults.
+            custom_dark: s.custom_dark,
+            custom_light: s.custom_light,
             backup_snoozed_until: s.backup_snoozed_until,
             ..Self::default()
         }
@@ -686,6 +700,36 @@ fn packed_rows_by_width(ui: &mut egui::Ui, widths: &[f32], mut add: impl FnMut(&
 }
 
 /// The widest a dialog's content can be and still fit the screen with a margin, up to `want`.
+/// The colours of a Custom theme, each with a colour button, and a menu to start again from a
+/// built-in theme's colours.
+fn custom_theme_editor(ui: &mut egui::Ui, dark: bool, custom: &mut theme::CustomColors) {
+    ui.vertical(|ui| {
+        ui.horizontal(|ui| {
+            ui.label("Start from");
+            egui::ComboBox::from_id_salt(if dark { "custom_dark_from" } else { "custom_light_from" }).selected_text("Choose a theme").width(ui.available_width().min(180.0)).truncate().show_ui(ui, |ui| {
+                for t in theme::ColorTheme::of(dark).filter(|t| !t.is_custom()) {
+                    ui.horizontal(|ui| {
+                        theme::swatch(ui, t);
+                        if ui.selectable_label(false, t.label()).clicked() {
+                            *custom = theme::CustomColors::from_theme(t);
+                            ui.close();
+                        }
+                    });
+                }
+            });
+        });
+        egui::Grid::new(if dark { "custom_dark_grid" } else { "custom_light_grid" }).num_columns(4).spacing([8.0, 6.0]).show(ui, |ui| {
+            for (i, (name, what)) in theme::Palette::ROLES.iter().enumerate() {
+                crate::color::edit_button_rgb(ui, &mut custom.0[i]).on_hover_text(*what);
+                ui.label(*name).on_hover_text(*what);
+                if i % 2 == 1 {
+                    ui.end_row();
+                }
+            }
+        });
+    });
+}
+
 pub(crate) fn dialog_width(ctx: &egui::Context, want: f32) -> f32 {
     want.min(ctx.content_rect().width() - 48.0).max(120.0)
 }
@@ -1017,6 +1061,8 @@ pub struct CommentDraft {
 #[derive(Clone, Debug)]
 pub enum Action {
     InsertAsset(AssetRow),
+    /// Send what is typed to the assistant in the bottom drawer.
+    AgentSend,
     /// Insert an icon picked at random from the whole library.
     InsertRandom,
     /// Add or remove this install's star on an asset.
@@ -1273,7 +1319,7 @@ pub struct BioCartoon {
     /// The settings before the last restore, so it can be undone until the Settings window closes.
     settings_before_restore: Option<Settings>,
     /// The theme last applied: dark or not, and the text size.
-    applied_theme: Option<(theme::ColorTheme, theme::TextSize)>,
+    applied_theme: Option<(theme::ColorTheme, theme::TextSize, theme::CustomColors, theme::CustomColors)>,
     pub show_about: bool,
     /// Web: how projects are saved without an account, shown when a new project is started signed out.
     show_storage_notice: bool,
@@ -1292,6 +1338,10 @@ pub struct BioCartoon {
     pub view: crate::canvas::View,
     pub page: PageState,
     pub ai_edit: Option<AiEdit>,
+    /// The assistant, and the bottom drawer it is in.
+    pub agent: crate::agent::Agent,
+    pub agent_setup: Option<crate::agent::AgentSetup>,
+    pub drawer: crate::drawer::Drawer,
     /// The right-rail tab shown before a selection opened Edit, restored when it is cleared.
     pub rail_before_edit: Option<RailTab>,
     /// The tab the right panel showed last, which a drag in from the right edge reopens.
@@ -1547,6 +1597,9 @@ impl BioCartoon {
             view: crate::canvas::View::default(),
             page: PageState::default(),
             ai_edit: None,
+            agent: Default::default(),
+            agent_setup: None,
+            drawer: Default::default(),
             rail_before_edit: None,
             last_rail: None,
             phone_panels: None,
@@ -1659,6 +1712,7 @@ impl BioCartoon {
 
     fn load_catalog(&mut self, path: PathBuf) {
         self.catalog = CatalogClient::new(path, self.app_dir.join("usage.sqlite"));
+        self.agent_catalog_reply(Err("the catalog was just updated; try again".into()));
         if !self.catalog.ok && !self.settings.catalog_path.is_empty() {
             self.catalog.status = format!("Catalog not found at {}", self.settings.catalog_path);
         }
@@ -2017,7 +2071,7 @@ impl BioCartoon {
     }
 
     /// A catalog asset as an image source, with its credit so the document can list it.
-    fn asset_source(row: &AssetRow) -> ImageSource {
+    pub(crate) fn asset_source(row: &AssetRow) -> ImageSource {
         ImageSource::Asset {
             id: row.id.clone(),
             key: row.png_key.clone(),
@@ -2103,7 +2157,14 @@ impl BioCartoon {
     /// documents from before SVGs were trimmed to their drawing are moved onto the drawing
     /// ([`crate::doc::fit_to_drawing`]), which changes nothing visible; the saved copy gets the
     /// same change so that this does not count as an edit.
-    fn fit_images(&mut self) {
+    /// Give an asset just inserted this longer side once its picture has loaded.
+    pub(crate) fn fit_to_side(&mut self, id: ItemId, side: f32) {
+        if let Some((_, fit)) = self.pending_fit.iter_mut().find(|(i, _)| *i == id) {
+            *fit = Fit::Side(side);
+        }
+    }
+
+    pub(crate) fn fit_images(&mut self) {
         for (si, slide) in self.doc.slides.iter_mut().enumerate() {
             for it in &mut slide.items {
                 let ItemKind::Image { source, .. } = &it.kind else { continue };
@@ -2650,6 +2711,11 @@ impl BioCartoon {
     fn handle_catalog(&mut self) {
         for r in self.catalog.poll() {
             match r {
+                Resp::Assets { req_id, rows, total, colors, .. } if self.agent_waits_for(req_id) => self.agent_catalog_reply(Ok(Found::Page { rows, total, colors })),
+                Resp::Lookup { req_id, rows } | Resp::Variants { req_id, rows } if self.agent_waits_for(req_id) => self.agent_catalog_reply(Ok(Found::Rows(rows))),
+                Resp::Sources { req_id, sources } if self.agent_waits_for(req_id) => self.agent_catalog_reply(Ok(Found::Sources(sources))),
+                Resp::Categories { req_id, cats, .. } if self.agent_waits_for(req_id) => self.agent_catalog_reply(Ok(Found::Categories(cats))),
+                Resp::Error { req_id, message } if self.agent_waits_for(req_id) => self.agent_catalog_reply(Err(message)),
                 Resp::Assets { req_id, rows, more, total, colors } => {
                     if req_id == self.icons.results_req {
                         self.icons.loading = false;
@@ -3160,7 +3226,7 @@ impl BioCartoon {
 
     /// Save an AI image to `generated/<stem>`: the SVG when the model drew one, so it stays a
     /// vector on the page and in export, else a PNG. Returns its path.
-    fn save_ai_image(&mut self, ctx: &egui::Context, stem: &str, made: AiImage) -> Result<String, String> {
+    pub(crate) fn save_ai_image(&mut self, ctx: &egui::Context, stem: &str, made: AiImage) -> Result<String, String> {
         let dir = self.app_dir.join("generated");
         if let Some(svg) = &made.svg {
             let path = dir.join(format!("{stem}.svg"));
@@ -3181,7 +3247,7 @@ impl BioCartoon {
     }
 
     /// Save a generated image to the history (and, with the setting on, the library); its path.
-    fn keep_generated(&mut self, ctx: &egui::Context, made: AiImage, prompt: &str) -> Option<String> {
+    pub(crate) fn keep_generated(&mut self, ctx: &egui::Context, made: AiImage, prompt: &str) -> Option<String> {
         let now = chrono::Utc::now();
         let stem = format!("gen-{}{:03}", now.format("%Y%m%d%H%M%S"), now.timestamp_subsec_millis());
         let p = match self.save_ai_image(ctx, &stem, made) {
@@ -3299,6 +3365,7 @@ impl BioCartoon {
     pub fn template_target(&self, i: usize) -> UploadTarget {
         let mut slide = self.doc.slides.get(i).cloned().unwrap_or_default();
         slide.comments.clear();
+        slide.caption.clear();
         let background = self.doc.background_of(&slide);
         UploadTarget::Template(Box::new(TemplateSlide { slide, width: self.doc.width, height: self.doc.height, background, saved: None }))
     }
@@ -3443,6 +3510,7 @@ impl BioCartoon {
                 Ok(doc) => {
                     for mut slide in doc.slides.into_iter().filter(|s| !s.items.is_empty()) {
                         slide.comments.clear();
+                        slide.caption.clear();
                         let background = slide.background.unwrap_or(doc.background);
                         self.contribute.templates.push(TemplateSlide { slide, width: doc.width, height: doc.height, background, saved: None });
                     }
@@ -3971,7 +4039,7 @@ impl BioCartoon {
         let s = if s.is_finite() && s > 0.0 { s } else { 1.0 };
         let off = [(self.doc.width - t.width * s) / 2.0, (self.doc.height - t.height * s) / 2.0];
         let mut groups: HashMap<u64, u64> = HashMap::new();
-        let mut slide = Slide { name: t.slide.name, items: Vec::new(), comments: Vec::new(), background: Some(t.background) };
+        let mut slide = Slide { name: t.slide.name, items: Vec::new(), comments: Vec::new(), caption: String::new(), background: Some(t.background) };
         for mut it in t.slide.items {
             // Shared templates may only reference bucket objects, never files on this computer.
             if !own && matches!(&it.kind, ItemKind::Image { source: ImageSource::File { .. }, .. }) {
@@ -4073,8 +4141,14 @@ impl BioCartoon {
                 LibraryMsg::TemplateLoaded(res, own) => match res {
                     // Left the editor while it loaded: there's no slide deck to add it to.
                     Ok(_) if self.screen != Screen::Editor => {}
-                    Ok(t) => self.insert_template(t, own),
-                    Err(e) => self.toast_err(e),
+                    Ok(t) => {
+                        self.insert_template(t, own);
+                        self.agent_template_reply(Ok(()));
+                    }
+                    Err(e) => {
+                        self.agent_template_reply(Err(e.clone()));
+                        self.toast_err(e);
+                    }
                 },
                 LibraryMsg::SuggestionSent(title, res) => {
                     self.suggest.busy = false;
@@ -5176,7 +5250,7 @@ impl BioCartoon {
         self.commit();
         let w = self.doc.width;
         let h = self.doc.height;
-        let mut slide = Slide { name: Self::template_names()[idx].0.to_string(), items: Vec::new(), comments: Vec::new(), background: self.slide().background };
+        let mut slide = Slide { name: Self::template_names()[idx].0.to_string(), items: Vec::new(), comments: Vec::new(), caption: String::new(), background: self.slide().background };
         let mut add = |doc: &mut Document, name: &str, kind: ItemKind, r: Rect| {
             let id = doc.alloc_id();
             slide.items.push(Item::new(id, name, kind, r.min, r.size()));
@@ -5262,6 +5336,7 @@ impl BioCartoon {
                 self.insert_asset(&row);
                 self.hide_icons_on_phones(ctx);
             }
+            Action::AgentSend => self.agent_send(ctx),
             Action::InsertRandom => {
                 let b = crate::projects::random_bytes();
                 let seed = u64::from_le_bytes(b[..8].try_into().unwrap());
@@ -5784,6 +5859,7 @@ impl BioCartoon {
             || self.upload_dialog.is_some()
             || (self.show_attributions && self.attributions_export.is_some())
             || self.ai_setup.is_some()
+            || self.agent_setup.is_some()
             || self.leave_prompt.is_some()
             || self.home.history.is_some();
         let mut acts = Vec::new();
@@ -5897,8 +5973,9 @@ impl BioCartoon {
             (false, true) => theme::ColorTheme::DEFAULT_LIGHT,
             _ => t,
         };
-        let want = (t, s.text_size);
+        let want = (t, s.text_size, s.custom_dark, s.custom_light);
         if self.applied_theme != Some(want) {
+            theme::set_custom(&want.2, &want.3);
             theme::apply(ctx, want.0, want.1.scale());
             self.applied_theme = Some(want);
         }
@@ -5952,6 +6029,7 @@ impl BioCartoon {
         self.poll_share();
         self.poll_catalog_sync(&ctx);
         self.handle_ai_results(&ctx);
+        self.poll_agent(&ctx);
         self.poll_export(&ctx);
         self.poll_offline(&ctx);
         self.poll_thumbs(&ctx);
@@ -5997,6 +6075,7 @@ impl BioCartoon {
                 }
             });
         }
+        self.drawer_key(&ctx);
         self.keyboard(&ctx);
 
         self.refresh_spelling(&ctx);
@@ -6013,9 +6092,11 @@ impl BioCartoon {
         if let Some(r) = self.rail.filter(|&r| r != RailTab::Text) {
             self.last_rail = Some(r);
         }
+        self.drawer_ui(ui);
         self.edge_swipes(ui, rail);
         self.canvas_ui(ui);
         self.windows(&ctx);
+        self.agent_setup_window(&ctx);
         self.home_windows_in_editor(&ctx);
         self.leave_prompt_ui(&ctx);
         self.export_progress_ui(&ctx);
@@ -6363,7 +6444,19 @@ impl BioCartoon {
                                     if *slot != before && dark != showing_dark && d.theme != theme::ThemeMode::System {
                                         d.theme = if dark { theme::ThemeMode::Dark } else { theme::ThemeMode::Light };
                                     }
+                                    let picked = *slot;
                                     ui.end_row();
+                                    if picked.is_custom() {
+                                        let custom = if dark { &mut d.custom_dark } else { &mut d.custom_light };
+                                        // Custom picked for the first time starts from the theme it replaces.
+                                        let default = if dark { theme::ColorTheme::DEFAULT_DARK } else { theme::ColorTheme::DEFAULT_LIGHT };
+                                        if before != picked && *custom == theme::CustomColors::from_theme(default) {
+                                            *custom = theme::CustomColors::from_theme(before);
+                                        }
+                                        ui.label("");
+                                        custom_theme_editor(ui, dark, custom);
+                                        ui.end_row();
+                                    }
                                 }
                                 ui.label("Text size");
                                 egui::ComboBox::from_id_salt("text_size").selected_text(d.text_size.label()).width(ui.available_width().min(160.0)).truncate().show_ui(ui, |ui| {
@@ -6410,7 +6503,7 @@ impl BioCartoon {
                             });
                         }
                         SettingsTab::Ai => {
-                            ai_fields(ui, &mut d.ai_provider, &mut d.ai_model, &mut d.api_key, &mut d.ai_base_url);
+                            ai_fields(ui, BackendKind::models, &mut d.ai_provider, &mut d.ai_model, &mut d.api_key, &mut d.ai_base_url);
                             ui.add_space(10.0);
                             ui.scope(|ui| {
                                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
@@ -6550,7 +6643,7 @@ impl BioCartoon {
             egui::Window::new("Connect an AI model").open(&mut open).collapsible(false).resizable(false).default_width(460.0).anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO).show(ctx, |ui| {
                 ui.label(egui::RichText::new("AI tools run on a hosted model with your own API key, or on your own vLLM server. Keys are stored only on this computer.").color(theme::text_dim()));
                 ui.add_space(8.0);
-                ai_fields(ui, &mut setup.provider, &mut setup.model, &mut setup.key, &mut setup.base_url);
+                ai_fields(ui, BackendKind::models, &mut setup.provider, &mut setup.model, &mut setup.key, &mut setup.base_url);
                 ui.add_space(10.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let can = if setup.provider.self_hosted() {
@@ -7049,7 +7142,7 @@ impl BioCartoon {
                         self.settings.home_view = match &s["view=".len()..] { "list" => HomeView::List, "small" => HomeView::SmallTiles, _ => HomeView::LargeTiles };
                     }
                     s if s.starts_with("size=") => {
-                        let i = ["xs", "s", "m", "l", "xl", "xxl"].iter().position(|n| *n == &s["size=".len()..]).unwrap_or(2);
+                        let i = ["xxs", "xs", "s", "m", "l", "xl", "xxl"].iter().position(|n| *n == &s["size=".len()..]).unwrap_or(3);
                         self.settings.text_size = theme::TextSize::ALL[i];
                     }
                     "history" => {
@@ -7260,6 +7353,22 @@ impl BioCartoon {
                     "aiedit" => {
                         self.show_settings = false;
                         ctx.data_mut(|d| d.insert_temp(egui::Id::new("smoke_aiedit"), true));
+                    }
+                    // The bottom drawer open, and (after `vllm=<url>`) a message sent to the assistant.
+                    "drawer" => self.drawer.open(crate::drawer::DrawerTab::Agent),
+                    "caption" => {
+                        self.set_caption("Figure 1. A macrophage engulfs a bacterium.".into());
+                        self.drawer.open(crate::drawer::DrawerTab::Caption);
+                    }
+                    s if s.starts_with("vllm=") => {
+                        self.settings.ai_provider = crate::ai::BackendKind::Vllm;
+                        self.settings.ai_base_url = s["vllm=".len()..].to_string();
+                    }
+                    s if s.starts_with("agent=") => {
+                        self.show_settings = false;
+                        self.drawer.open(crate::drawer::DrawerTab::Agent);
+                        self.agent.input = s["agent=".len()..].to_string();
+                        self.actions.push(Action::AgentSend);
                     }
                     "generate" => {
                         self.show_settings = false;
@@ -7531,8 +7640,9 @@ fn ai_prompt_fields(ui: &mut egui::Ui, prompts: &mut AiPrompts, svg: bool) {
     });
 }
 
-/// Provider / model / API key fields shared by the AI setup dialog and the AI settings tab.
-fn ai_fields(ui: &mut egui::Ui, provider: &mut BackendKind, model: &mut String, key: &mut String, base_url: &mut String) {
+/// Provider / model / API key fields shared by the AI setup dialogs and the AI settings tab.
+/// `models` lists the suggested models of a provider.
+pub(crate) fn ai_fields(ui: &mut egui::Ui, models: fn(BackendKind) -> &'static [&'static str], provider: &mut BackendKind, model: &mut String, key: &mut String, base_url: &mut String) {
     // A text field up to 220 wide with `after` (a link or button) beside it, or under it when they
     // don't both fit (a phone with large text).
     let row = |ui: &mut egui::Ui, after_w: f32, field: &mut dyn FnMut(&mut egui::Ui, f32), after: &mut dyn FnMut(&mut egui::Ui)| {
@@ -7560,7 +7670,7 @@ fn ai_fields(ui: &mut egui::Ui, provider: &mut BackendKind, model: &mut String, 
             }
         });
         if *provider != before {
-            *model = provider.models().first().copied().unwrap_or_default().into();
+            *model = models(*provider).first().copied().unwrap_or_default().into();
         }
         ui.end_row();
 
@@ -7585,7 +7695,7 @@ fn ai_fields(ui: &mut egui::Ui, provider: &mut BackendKind, model: &mut String, 
 
         ui.label("Model");
         let caret_w = text_w(ui, ph::CARET_DOWN) + 2.0 * ui.spacing().button_padding.x;
-        let models = provider.models();
+        let models = models(*provider);
         let mut picked = None;
         row(ui, caret_w, &mut |ui, w| { ui.add(egui::TextEdit::singleline(model).desired_width(w)); }, &mut |ui| {
             ui.menu_button(ph::CARET_DOWN, |ui| {

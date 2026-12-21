@@ -5,6 +5,8 @@
 //! [`eframe`].
 
 pub mod account;
+pub mod agent;
+mod agent_art;
 pub mod ai;
 pub mod app;
 pub mod assets;
@@ -13,9 +15,9 @@ pub mod catalog;
 pub mod code;
 pub mod color;
 pub mod credits;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod control;
 pub mod doc;
+pub mod drawer;
 pub mod eps;
 pub mod export;
 pub mod home;

@@ -1532,7 +1532,7 @@ mod tests {
             Item::new(2, "own", image("templates/t/img-0.png", None), egui::Pos2::ZERO, egui::Vec2::splat(10.0)),
         ];
         let meta = TemplateMeta { id: "t".into(), title: "T".into(), thumb_key: "templates/t/thumb.png".into(), ..Default::default() };
-        let file = TemplateFile { meta: meta.clone(), width: 10.0, height: 10.0, background: [255; 4], slide: Slide { name: String::new(), items, comments: Vec::new(), background: None } };
+        let file = TemplateFile { meta: meta.clone(), width: 10.0, height: 10.0, background: [255; 4], slide: Slide { name: String::new(), items, comments: Vec::new(), caption: String::new(), background: None } };
         let row = TemplateRow { meta, json_key: "templates/t/template.json".into(), json_local: None, thumb_local: None };
         let put = |key: &str, b: &[u8]| store(&assets, key, b);
         let sizes = std::collections::HashMap::from([("bioart/cell.png", 30)]);

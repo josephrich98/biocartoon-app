@@ -1477,6 +1477,14 @@ impl Vector {
         self.tree.to_string(&usvg::WriteOptions::default())
     }
 
+    /// [`to_svg`](Self::to_svg) for a language model to read and edit: coordinates rounded to
+    /// what shows at the drawing's size, which cuts most files by more than half.
+    pub fn to_short_svg(&self) -> String {
+        let side = self.artboard().max_elem();
+        let coordinates_precision = if side >= 200.0 { 1 } else if side >= 20.0 { 2 } else if side >= 2.0 { 3 } else { 6 };
+        self.tree.to_string(&usvg::WriteOptions { coordinates_precision, indent: usvg::Indent::Spaces(1), ..Default::default() })
+    }
+
     /// The drawing with `layers` restyled: every fill, stroke and gradient stop in one of a
     /// layer's colours painted in its colour and opacity instead. `None` when no layer changes
     /// anything (or the restyled file fails to parse). Keeps the drawing's box, so a layer faded
@@ -2148,7 +2156,7 @@ mod tests {
         assert_eq!(image::open(dir.join("transparent.png")).unwrap().width(), 3000);
 
         // All slides: one file per slide; cropping skips the slide without images.
-        let text_only = Slide { name: "Text".into(), items: vec![slide.items[2].clone()], comments: Vec::new(), background: None };
+        let text_only = Slide { name: "Text".into(), items: vec![slide.items[2].clone()], comments: Vec::new(), caption: String::new(), background: None };
         let mut all = job(ExportFormat::Png, 72, false, false, "deck.png");
         all.slides = vec![(1, slide.clone()), (2, text_only.clone())];
         let msg = run(&ctx, all).unwrap();
@@ -2249,6 +2257,6 @@ mod tests {
     }
 
     fn text_only_slide(slide: &Slide) -> Slide {
-        Slide { name: "Text".into(), items: vec![slide.items[2].clone()], comments: Vec::new(), background: None }
+        Slide { name: "Text".into(), items: vec![slide.items[2].clone()], comments: Vec::new(), caption: String::new(), background: None }
     }
 }

@@ -29,7 +29,8 @@ const SLIDES_W: f32 = 186.0;
 const SLIDES_MIN_W: f32 = 150.0;
 
 impl BioCartoon {
-    /// The rail at the right edge: one button per [`RailTab`]. Returns its rect.
+    /// The rail at the right edge: one button per [`RailTab`], and one for the bottom drawer
+    /// (under Slides). Returns its rect.
     pub fn rail_ui(&mut self, ui: &mut egui::Ui) -> Rect {
         let frame = egui::Frame::new().fill(theme::bg()).inner_margin(egui::Margin::symmetric(4, 8));
         egui::Panel::right("rail").exact_size(60.0 * theme::text_scale()).frame(frame).show_separator_line(false).show(ui, |ui| {
@@ -49,6 +50,13 @@ impl BioCartoon {
                         self.actions.push(Action::SetRail(Some(t)));
                     }
                     ui.add_space(4.0);
+                    if t == RailTab::Slides {
+                        // The bottom drawer, which opens beside whichever panel is showing.
+                        if tool_button(ui, ph::TERMINAL_WINDOW, "Terminal", self.drawer.is_open()).on_hover_text("Open or close the terminal (Cmd+J)").clicked() {
+                            self.drawer.toggle();
+                        }
+                        ui.add_space(4.0);
+                    }
                 }
             }));
         }).response.rect

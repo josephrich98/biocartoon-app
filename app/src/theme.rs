@@ -32,11 +32,13 @@ impl ThemeMode {
     }
 }
 
-/// Size of the interface text. Saved under names of its own: the sizes were renamed when Extra
-/// large was added, and a size saved under its old name keeps its scale (the old default, Medium,
-/// becomes the new default).
+/// Size of the interface text. Saved under short names of its own (an older settings file's long
+/// names load as the size that replaced them). Each size was scaled up a step when Extra extra
+/// small was added, so a saved size shows larger than it did.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub enum TextSize {
+    #[serde(rename = "XXS")]
+    ExtraExtraSmall,
     #[serde(rename = "XS", alias = "Small")]
     ExtraSmall,
     #[serde(rename = "S")]
@@ -53,9 +55,10 @@ pub enum TextSize {
 }
 
 impl TextSize {
-    pub const ALL: [TextSize; 6] = [TextSize::ExtraSmall, TextSize::Small, TextSize::Medium, TextSize::Large, TextSize::ExtraLarge, TextSize::ExtraExtraLarge];
+    pub const ALL: [TextSize; 7] = [TextSize::ExtraExtraSmall, TextSize::ExtraSmall, TextSize::Small, TextSize::Medium, TextSize::Large, TextSize::ExtraLarge, TextSize::ExtraExtraLarge];
     pub fn label(self) -> &'static str {
         match self {
+            TextSize::ExtraExtraSmall => "Extra extra small",
             TextSize::ExtraSmall => "Extra small",
             TextSize::Small => "Small",
             TextSize::Medium => "Medium (default)",
@@ -66,18 +69,19 @@ impl TextSize {
     }
     pub fn scale(self) -> f32 {
         match self {
-            TextSize::ExtraSmall => 0.9,
-            TextSize::Small => 1.0,
-            TextSize::Medium => 1.15,
-            TextSize::Large => 1.3,
-            TextSize::ExtraLarge => 1.45,
-            TextSize::ExtraExtraLarge => 1.6,
+            TextSize::ExtraExtraSmall => 0.9,
+            TextSize::ExtraSmall => 1.0,
+            TextSize::Small => 1.15,
+            TextSize::Medium => 1.3,
+            TextSize::Large => 1.45,
+            TextSize::ExtraLarge => 1.6,
+            TextSize::ExtraExtraLarge => 1.8,
         }
     }
 }
 
 /// The colours of a theme. Every interface colour comes from the current one.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
     /// Behind everything: the home screen, the gaps between panels.
     pub bg: Color32,
@@ -99,6 +103,49 @@ pub struct Palette {
     pub field: Color32,
     /// Checkbox and radio boxes, slider rails, scrollbar handles.
     pub widget: Color32,
+}
+
+impl Palette {
+    /// Each colour's name in the Custom theme's editor, with what it colours, in the order of
+    /// [`Palette::colors`].
+    pub const ROLES: [(&'static str, &'static str); 14] = [
+        ("Background", "Behind everything: the home screen and the gaps between panels"),
+        ("Panels", "The side panels and toolbars"),
+        ("Raised", "Dialogs, menus and hovered rows"),
+        ("Borders", "Lines around panels, buttons and fields"),
+        ("Text", "Most text"),
+        ("Dim text", "Hints, captions and secondary text"),
+        ("Accent", "The main button of a dialog, links and selection outlines"),
+        ("Selection", "Selected rows and pressed buttons"),
+        ("Canvas", "Around the page on the canvas"),
+        ("Hover", "A button or tile under the pointer"),
+        ("Toasts", "Messages that pop up at the bottom"),
+        ("Warnings", "Text saying something is wrong"),
+        ("Text fields", "Inside text fields"),
+        ("Controls", "Checkboxes, slider rails and scrollbars"),
+    ];
+    pub fn colors(&self) -> [[u8; 3]; 14] {
+        [self.bg, self.panel, self.raised, self.border, self.text, self.text_dim, self.accent, self.accent_dim, self.canvas, self.hover, self.toast, self.danger, self.field, self.widget]
+            .map(|c| [c.r(), c.g(), c.b()])
+    }
+    pub fn from_colors(c: &[[u8; 3]; 14]) -> Palette {
+        let k = |i: usize| Color32::from_rgb(c[i][0], c[i][1], c[i][2]);
+        Palette {
+            bg: k(0), panel: k(1), raised: k(2), border: k(3), text: k(4), text_dim: k(5), accent: k(6), accent_dim: k(7),
+            canvas: k(8), hover: k(9), toast: k(10), danger: k(11), field: k(12), widget: k(13),
+        }
+    }
+}
+
+/// The colours of a Custom theme, as the settings save them (one per [`Palette::ROLES`] entry).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomColors(pub [[u8; 3]; 14]);
+
+impl CustomColors {
+    /// A built-in theme's colours, to start a Custom theme from.
+    pub fn from_theme(t: ColorTheme) -> Self {
+        CustomColors(t.palette().colors())
+    }
 }
 
 const fn c(hex: u32) -> Color32 {
@@ -131,6 +178,8 @@ pub enum ColorTheme {
     CatppuccinMocha,
     TokyoNight,
     HighContrastDark,
+    /// Colours of the user's own choosing ([`set_custom`]); last of the dark themes.
+    CustomDark,
     // Light
     BioCartoonLight,
     LightModern,
@@ -142,15 +191,18 @@ pub enum ColorTheme {
     GruvboxLight,
     CatppuccinLatte,
     HighContrastLight,
+    /// Colours of the user's own choosing ([`set_custom`]); last of the light themes.
+    CustomLight,
 }
 
 impl ColorTheme {
-    pub const ALL: [ColorTheme; 23] = [
+    pub const ALL: [ColorTheme; 25] = [
         ColorTheme::BioCartoonDark, ColorTheme::DarkModern, ColorTheme::Monokai, ColorTheme::Dracula, ColorTheme::Nord, ColorTheme::OneDark,
         ColorTheme::SolarizedDark, ColorTheme::TomorrowNight, ColorTheme::Cobalt, ColorTheme::GruvboxDark, ColorTheme::CatppuccinMocha,
-        ColorTheme::TokyoNight, ColorTheme::HighContrastDark,
+        ColorTheme::TokyoNight, ColorTheme::HighContrastDark, ColorTheme::CustomDark,
         ColorTheme::BioCartoonLight, ColorTheme::LightModern, ColorTheme::GitHubLight, ColorTheme::SolarizedLight, ColorTheme::QuietLight,
         ColorTheme::OneLight, ColorTheme::Tomorrow, ColorTheme::GruvboxLight, ColorTheme::CatppuccinLatte, ColorTheme::HighContrastLight,
+        ColorTheme::CustomLight,
     ];
     pub const DEFAULT_DARK: ColorTheme = ColorTheme::BioCartoonDark;
     pub const DEFAULT_LIGHT: ColorTheme = ColorTheme::BioCartoonLight;
@@ -161,6 +213,13 @@ impl ColorTheme {
     }
     pub fn is_dark(self) -> bool {
         (self as usize) < (ColorTheme::BioCartoonLight as usize)
+    }
+    /// The theme whose colours the user picks.
+    pub fn custom(dark: bool) -> ColorTheme {
+        if dark { ColorTheme::CustomDark } else { ColorTheme::CustomLight }
+    }
+    pub fn is_custom(self) -> bool {
+        matches!(self, ColorTheme::CustomDark | ColorTheme::CustomLight)
     }
     pub fn label(self) -> &'static str {
         match self {
@@ -177,6 +236,7 @@ impl ColorTheme {
             ColorTheme::CatppuccinMocha => "Catppuccin Mocha",
             ColorTheme::TokyoNight => "Tokyo Night",
             ColorTheme::HighContrastDark => "High Contrast Dark",
+            ColorTheme::CustomDark | ColorTheme::CustomLight => "Custom",
             ColorTheme::BioCartoonLight => "BioCartoon Light (default)",
             ColorTheme::LightModern => "Light Modern",
             ColorTheme::GitHubLight => "GitHub Light",
@@ -191,14 +251,26 @@ impl ColorTheme {
     }
     /// A short name for `BIOCARTOON_SCRIPT=theme=<slug>`: the label in lower case without spaces.
     pub fn slug(self) -> String {
+        match self {
+            ColorTheme::CustomDark => return "customdark".into(),
+            ColorTheme::CustomLight => return "customlight".into(),
+            _ => {}
+        }
         self.label().split(" (").next().unwrap_or_default().to_lowercase().replace(' ', "")
     }
-    pub const fn palette(self) -> &'static Palette {
-        &PALETTES[self as usize]
+    pub fn palette(self) -> Palette {
+        let i = self as usize;
+        match self {
+            ColorTheme::CustomDark => CUSTOM.read().map(|c| c[0]).unwrap_or(PALETTES[ColorTheme::DEFAULT_DARK as usize]),
+            ColorTheme::CustomLight => CUSTOM.read().map(|c| c[1]).unwrap_or(PALETTES[ColorTheme::DEFAULT_LIGHT as usize - 1]),
+            // The light themes' palettes follow the dark ones, without Custom Dark between.
+            _ if self.is_dark() => PALETTES[i],
+            _ => PALETTES[i - 1],
+        }
     }
 }
 
-/// In the order of [`ColorTheme`]. Fields: bg, panel, raised, border, text, text_dim, accent,
+/// In the order of [`ColorTheme`], without the Custom themes. Fields: bg, panel, raised, border, text, text_dim, accent,
 /// accent_dim, canvas, hover, toast, danger, field, widget.
 static PALETTES: [Palette; 23] = [
     // BioCartoon Dark
@@ -249,6 +321,16 @@ static PALETTES: [Palette; 23] = [
     pal(0xffffff, 0xffffff, 0xffffff, 0x0f4a85, 0x000000, 0x292929, 0x0f4a85, 0xcfe0f5, 0xf0f0f0, 0xe0e0e0, 0xffffff, 0xb5200d, 0xffffff, 0xd8d8d8),
 ];
 
+/// The colours of the Custom dark and light themes.
+static CUSTOM: std::sync::RwLock<[Palette; 2]> = std::sync::RwLock::new([PALETTES[0], PALETTES[13]]);
+
+/// Sets the colours of the Custom dark and light themes. Takes effect at the next [`apply`].
+pub fn set_custom(dark: &CustomColors, light: &CustomColors) {
+    if let Ok(mut c) = CUSTOM.write() {
+        *c = [Palette::from_colors(&dark.0), Palette::from_colors(&light.0)];
+    }
+}
+
 /// The theme shown, as its index in [`ColorTheme::ALL`].
 static THEME: AtomicU8 = AtomicU8::new(ColorTheme::DEFAULT_DARK as u8);
 
@@ -256,7 +338,7 @@ pub fn current() -> ColorTheme {
     ColorTheme::ALL[THEME.load(Ordering::Relaxed) as usize]
 }
 
-fn p() -> &'static Palette {
+fn p() -> Palette {
     current().palette()
 }
 
@@ -486,14 +568,16 @@ pub fn source_badge(source: &str) -> (&'static str, Color32, &'static str) {
 mod tests {
     use super::TextSize;
 
-    /// A text size saved under its old name keeps its scale; the old default becomes the new one.
+    /// A text size saved under its old long name loads as the size that replaced it; the sizes
+    /// grow from the smallest to the largest.
     #[test]
     fn old_text_size_names_load() {
         let load = |s: &str| serde_json::from_str::<TextSize>(&format!("\"{s}\"")).unwrap();
         assert_eq!(load("Small"), TextSize::ExtraSmall);
         assert_eq!(load("Medium"), TextSize::default());
-        assert_eq!(load("Large").scale(), 1.15);
+        assert_eq!(load("Large"), TextSize::default());
         assert_eq!(load("ExtraLarge"), TextSize::Large);
+        assert!(TextSize::ALL.windows(2).all(|w| w[0].scale() < w[1].scale()));
         for t in TextSize::ALL {
             assert_eq!(load(serde_json::to_string(&t).unwrap().trim_matches('"')), t);
         }
@@ -513,6 +597,13 @@ mod tests {
             assert!(p.widget != p.bg && p.widget != p.panel, "{t:?}");
         }
         assert!(ColorTheme::DEFAULT_DARK.is_dark() && !ColorTheme::DEFAULT_LIGHT.is_dark());
+        // Each built-in theme has its own palette, and Custom is the last of each slot.
+        let builtins: Vec<_> = ColorTheme::ALL.into_iter().filter(|t| !t.is_custom()).map(|t| t.palette().colors()).collect();
+        assert_eq!(builtins.len(), super::PALETTES.len());
+        assert!(builtins.iter().enumerate().all(|(i, a)| builtins[..i].iter().all(|b| a != b)));
+        for dark in [true, false] {
+            assert_eq!(ColorTheme::of(dark).last(), Some(ColorTheme::custom(dark)));
+        }
         assert_eq!(ColorTheme::of(true).count() + ColorTheme::of(false).count(), ColorTheme::ALL.len());
     }
 

@@ -66,7 +66,7 @@ impl AiOp {
 }
 
 /// Model providers offered in the AI setup dialog.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum BackendKind {
     OpenAi,
     Gemini,
@@ -345,7 +345,7 @@ struct Turn {
     image: Option<String>,
 }
 
-const ANTHROPIC_URL: &str = "https://api.anthropic.com/v1/messages";
+pub(crate) const ANTHROPIC_URL: &str = "https://api.anthropic.com/v1/messages";
 const OPENAI_CHAT_URL: &str = "https://api.openai.com/v1/chat/completions";
 /// Longer side of a generated image, in pixels.
 const GENERATE_SIDE: u32 = 1024;
@@ -578,14 +578,14 @@ impl SvgBackend {
 
 }
 
-struct Request {
-    url: String,
-    headers: Vec<(&'static str, String)>,
-    body: Vec<u8>,
+pub(crate) struct Request {
+    pub url: String,
+    pub headers: Vec<(&'static str, String)>,
+    pub body: Vec<u8>,
 }
 
 /// The beta header for `fallbacks: "default"`, on the models that accept it.
-fn fallback_beta(model: &str) -> Option<&'static str> {
+pub(crate) fn fallback_beta(model: &str) -> Option<&'static str> {
     ["claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"]
         .contains(&model)
         .then_some("server-side-fallback-2026-07-01")
@@ -1060,6 +1060,15 @@ fn send(req: Request, done: Box<dyn FnOnce(Result<(u16, Vec<u8>), String>) + Sen
         post.headers.insert("anthropic-dangerous-direct-browser-access", "true");
     }
     ehttp::fetch(post, move |res| done(res.map(|r| (r.status, r.bytes)).map_err(|e| format!("{host}: {e}"))));
+}
+
+/// POST `req` without blocking (on the desktop, from a thread of its own, so it doesn't queue
+/// behind an image being drawn), and hand `done` the status and body.
+pub(crate) fn post_json(req: Request, done: impl FnOnce(Result<(u16, Vec<u8>), String>) + Send + 'static) {
+    #[cfg(not(target_arch = "wasm32"))]
+    thread::spawn(move || send(req, Box::new(done)));
+    #[cfg(target_arch = "wasm32")]
+    send(req, Box::new(done));
 }
 
 /// `base_url` is used only by vLLM, which ignores `model` and `key`.

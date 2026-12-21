@@ -1304,6 +1304,9 @@ pub struct Slide {
     /// Notes pinned to the page; shown while editing, never drawn or exported.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub comments: Vec<Comment>,
+    /// The figure legend, written in the bottom drawer; never drawn or exported.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub caption: String,
     /// This slide's page colour; `None` uses the document's (see [`Document::background_of`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<[u8; 4]>,
@@ -1311,7 +1314,7 @@ pub struct Slide {
 
 impl Default for Slide {
     fn default() -> Self {
-        Self { name: "Untitled".into(), items: Vec::new(), comments: Vec::new(), background: None }
+        Self { name: "Untitled".into(), items: Vec::new(), comments: Vec::new(), caption: String::new(), background: None }
     }
 }
 
